@@ -4,7 +4,9 @@ VN yellow is orange and VN red often looks orange on camera, so hue alone confus
 The ROI must cover the head housing (lamps only, no countdown) and the layout must be known:
   vertical3   = red top, yellow middle, green bottom
   horizontal3 = red left, yellow middle, green right
-Not for arrow heads, countdown displays or heads with more than three lamps (return None -> caller falls back).
+Also valid for a lane-arrow head stacked as three arrow lamps in the same order (owner 26/11/2026: big VN junctions
+use straight/left/right lane heads). Not for heads mixing round and arrow lamps, countdown displays or heads with more
+than three lamps (declare lamp_layout "other"; read_by_position returns None and the caller falls back).
 """
 import cv2
 import numpy as np

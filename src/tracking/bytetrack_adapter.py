@@ -76,5 +76,8 @@ def create_ultralytics_adapter(settings, class_names, fps, allow_execution=False
     from ultralytics.trackers.byte_tracker import BYTETracker
 
     arguments = SimpleNamespace(**settings)
-    keywords = {"frame_rate": fps} if "frame_rate" in inspect.signature(BYTETracker).parameters else {}
-    return ByteTrackAdapter(BYTETracker(arguments, **keywords), class_names)
+    tracker_class = BYTETracker
+    if settings.get("tracker_type") == "botsort":  # BoT-SORT: ByteTrack + camera-motion compensation (needs the image in update)
+        from ultralytics.trackers.bot_sort import BOTSORT as tracker_class
+    keywords = {"frame_rate": fps} if "frame_rate" in inspect.signature(tracker_class).parameters else {}
+    return ByteTrackAdapter(tracker_class(arguments, **keywords), class_names)

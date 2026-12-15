@@ -26,7 +26,7 @@ from PIL import Image, ImageTk
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from src.scene.config import activation_problems, approach_warnings, save  # noqa: E402
+from src.scene.config import activation_problems, approach_warnings, save, signal_warnings  # noqa: E402
 
 CONFIGS = ROOT / "configs/scene_configs"
 STEPS = [("approach_roi", -1, "Vùng làn: bấm các điểm bao cả mặt đường từ MÉP ẢNH tới SÁT vạch dừng (≥3 điểm), xong Enter hoặc chuột phải"),
@@ -254,7 +254,9 @@ class App:
         self.configs[self.position] = copy.deepcopy(c)
         self.dirty = False
         self.render()
-        self.status.config(text=f"Đã lưu {path.name} · trạng thái {c['status']}" + (f" · thiếu: {problems[0]}" if problems else ""))
+        layout = signal_warnings(c)
+        self.status.config(text=f"Đã lưu {path.name} · trạng thái {c['status']}" + (f" · thiếu: {problems[0]}" if problems else "")
+                           + (f" · {len(layout)} cột đèn chưa khai báo lamp_layout" if layout else ""))
 
     def leave_ok(self):
         """Before leaving a camera: auto-save finished approaches, ask about an unfinished one."""

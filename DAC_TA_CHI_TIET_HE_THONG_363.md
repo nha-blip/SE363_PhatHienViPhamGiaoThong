@@ -61,7 +61,7 @@ Kafka/Spark là hạng mục của hệ thống dữ liệu phân tán cần th�
 
 ### 3.3. Chưa thuộc nghiệm thu pilot
 
-- Suy luận rẽ trái/rẽ phải, đèn mũi tên, đèn riêng cho xe máy khi chưa có taxonomy và dữ liệu tương ứng.
+- Suy luận rẽ trái/rẽ phải, đánh giá vi phạm theo mũi tên rẽ, đèn riêng cho xe máy khi chưa có taxonomy và dữ liệu tương ứng. Bản 1.1: **mũi tên đi thẳng theo làn thuộc phạm vi pilot**, vì ở giao lộ lớn Việt Nam đó là đèn điều khiển xe đi thẳng (§9.4).
 - Đi ngược chiều, sai làn, không đội mũ bảo hiểm, chở quá số người và dừng đỗ.
 - Tự suy tốc độ theo km/h khi chưa hiệu chuẩn không gian và thời gian.
 - Nhận dạng một xe xuyên nhiều camera.
@@ -214,6 +214,10 @@ SceneConfig tối thiểu gồm:
 - `approach_roi`, `observation_roi`, hai điểm của vạch dừng và phía trước/sau vạch.
 - Vector hướng đi được xét; quan hệ giữa vùng tiếp cận và `signal_id`.
 - ROI của từng đèn điều khiển và trạng thái xác nhận mapping.
+- Với mỗi đèn (bản 1.1, tuỳ chọn):
+  - `lamp_layout`: `vertical3` hoặc `horizontal3` cho cột 3 bóng, kể cả cột mũi tên theo làn xếp 3 bóng; `other` cho cột không phải 3 bóng. Thiếu khai báo thì công cụ cảnh báo.
+  - `movement`: hướng mà đèn điều khiển, gồm `all` (mặc định, bóng tròn), `straight`, `left`, `right`.
+  - `has_turn_arrow`: cột có mũi tên rẽ đặt cạnh bóng tròn.
 - Phiên bản, người kiểm tra, thời điểm kích hoạt và checksum nguồn tham chiếu.
 
 Bbox và hình học chuẩn lưu theo pixel ảnh nguồn. Nếu resize, letterbox, crop hoặc quay ảnh, phải lưu phép biến đổi và đảo biến đổi khi xuất kết quả. Không kéo giãn ảnh sang 1280×720 làm thay đổi tỉ lệ hình học. Camera PTZ đổi góc khiến SceneConfig cũ mất hiệu lực; phải dừng quy tắc cho đến khi cấu hình lại.
@@ -234,7 +238,16 @@ Màu của từng đèn điều khiển được đọc trong ROI đèn khai bá
 
 1. **Theo vị trí bóng sáng:** áp dụng cho đèn ba bóng có khai báo `lamp_layout` (`vertical3`: đỏ trên, vàng giữa, xanh dưới; `horizontal3`: đỏ trái, vàng giữa, xanh phải). ROI được chia ba vùng; vùng có bóng sáng trội hơn hẳn hai vùng còn lại cho ra màu. Quy tắc này đọc được đèn vàng VN có màu cam mà detector dễ nhầm sang đỏ.
 2. **Theo detector + bộ phân loại màu:** box của detector đèn nằm trong ROI được đọc lại màu bằng bộ phân loại ảnh cắt (gồm lớp `none`). Không có box thì phân loại toàn ROI. Kết quả `none` hoặc không đọc được không tạo màu.
-3. **Không khai báo `lamp_layout`** cho đèn có bóng mũi tên hoặc đèn đếm giây; những đèn này đi theo bước 2. Đèn có mũi tên rẽ được đánh dấu `has_turn_arrow`: màu xanh đọc được từ đèn đó không chứng minh quyền đi thẳng.
+3. **Cột lẫn bóng tròn và mũi tên, hoặc đèn đếm giây:** khai báo `lamp_layout: other`; những đèn này đi theo bước 2. Cột có mũi tên rẽ cạnh bóng tròn được đánh dấu `has_turn_arrow`: màu xanh đọc được từ cột đó không chứng minh quyền đi thẳng.
+
+**Đèn theo làn (bản 1.1, chủ dự án 26/11/2026).** Ở giao lộ lớn, mỗi làn có cột đèn mũi tên riêng (thẳng, trái, phải).
+- Mỗi cột được vẽ ROI riêng và khai báo `movement`.
+- Luật cho xe đi thẳng chỉ dùng các đèn có `movement` là `all` hoặc `straight`; đèn `left` và `right` không bao giờ quyết định lượt đi thẳng.
+- Làn chỉ được nối với đèn `left`/`right` thì cấu hình không được kích hoạt.
+- Cột mũi tên xếp 3 bóng được đọc theo vị trí bóng như cột tròn.
+- Bộ phân loại chỉ đọc màu; hướng mũi tên lấy từ cấu hình.
+
+Lý do đọc theo vị trí bóng (đo 26/11/2026): khi đã biết ROI, đọc theo màu trên ảnh VN chưa train chỉ đúng 28% với đèn vàng, vì đèn vàng VN màu cam bị đọc thành đỏ. Ngưỡng hue cam lại đổi nhầm 44% đèn đỏ của camera nước ngoài. Vị trí bóng sáng không phụ thuộc màu camera.
 
 Màu theo từng frame được bỏ phiếu theo thời gian (cửa sổ 2 s, chỉ dùng frame đã qua); không có quan sát trong 6 s thì trạng thái là `unknown`. Chuyển trực tiếp xanh→đỏ mà không thấy vàng thì 3,5 s đầu của khoảng đỏ được coi là chưa chắc màu, nên crossing rơi vào đó là `insufficient_evidence`. Các tham số trên là giá trị đã thử trên dữ liệu pilot, phải ghi theo phiên bản cấu hình.
 

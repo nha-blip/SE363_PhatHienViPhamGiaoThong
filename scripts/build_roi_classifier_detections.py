@@ -1,7 +1,7 @@
 """Signal colour per configured ROI for the light-phase evaluation, written as detections.json so that
 evaluate_light_phase_rois.py scores every variant with the same truth and voting.
 
-Usage: build_roi_classifier_detections.py <classifier.pt> <variant> <output root> [min_conf]
+Usage: build_roi_classifier_detections.py <classifier.pt> <variant> <output root> [min_conf] [box root]
   cls   classifier on the ROI crop (ROI grown 20%, as RoiHeadAssociator)
   k1    model A's most confident box inside the ROI is re-read by the classifier (crop 1.6x the box); no A box -> ROI crop
   k1b   like k1, but when the A-box read is 'none' (e.g. A boxed an arrow lamp) the whole ROI crop is read instead
@@ -9,7 +9,7 @@ Usage: build_roi_classifier_detections.py <classifier.pt> <variant> <output root
   pos   lamp-position reading only (src/signal/lamp_position.py), on ROIs with a known 3-lamp layout; nothing elsewhere
   k1bpos  lamp-position reading where the layout is known, k1b where it is not or the position read gives nothing
 'none' or a classifier confidence below min_conf (default 0.5) is no observation. A's detections come from the saved
-data/light_phase_eval_20261114/<source>/detections.json (A @960).
+data/light_phase_eval_20261114/<source>/detections.json (A @960), or from <box root>/<source>/detections.json (same frames).
 """
 import json
 import sys
@@ -53,6 +53,7 @@ def main():
     from ultralytics import YOLO
     weights, variant, out = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
     min_conf = float(sys.argv[4]) if len(sys.argv) > 4 else 0.5
+    boxes = Path(sys.argv[5]) if len(sys.argv) > 5 else WORK  # 7/12/2026: lamp boxes from another detector (yolo11x)
     if variant not in ("cls", "k1", "k1b", "k2", "pos", "k1bpos"):
         raise SystemExit("variant must be cls, k1, k1b, k2, pos or k1bpos")
     sys.path.insert(0, str(ROOT))
@@ -61,9 +62,9 @@ def main():
     model = YOLO(str(weights))
     rois = json.loads((WORK / "signal_head_rois.json").read_text(encoding="utf-8"))
     for source, source_rois in sorted(rois.items()):
-        if not (WORK / source / "detections.json").exists():
+        if not (boxes / source / "detections.json").exists():
             continue  # sources with no ROI still get a file (no observations): the scorer reads every source
-        old = json.loads((WORK / source / "detections.json").read_text(encoding="utf-8"))
+        old = json.loads((boxes / source / "detections.json").read_text(encoding="utf-8"))
         rows = []
         for row in old["frames"]:
             new = dict(row, detections=[])
