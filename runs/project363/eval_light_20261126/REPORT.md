@@ -17,3 +17,15 @@ Script: `scripts/eval_vehicle_6class_20261126.py --names red,yellow,green,off` (
 ## Hệ quả
 - Detector đèn còn xa mục tiêu 95% theo từng lớp. Pipeline bù lại bằng ROI cột đèn, đọc vị trí bóng cho đèn 3 bóng và bỏ phiếu theo thời gian.
 - Muốn A tốt hơn cần thêm **ảnh VN đã QA có đèn lớn và đèn vàng**. Các lần trộn dữ liệu ngoài (LISA, DualCam) đều làm hỏng đèn VN (xem `weights/yolo26_light_*/STATUS.md`).
+
+## Đọc màu khi đã biết vị trí cột đèn (ROI), 26/11
+Script: `scripts/eval_light_roi_reader_20261126.py`. Mỗi đèn đã gán nhãn trong bộ VN được coi như một ROI cột đèn (khung nới 50%). Bộ phân loại màu đã được train trên phần train VN, nên chỉ phần **val VN (51 ảnh)** là số đo sạch.
+
+| Cách đọc (val VN) | Đỏ (34) | Vàng (18) | Xanh (17) |
+|---|---|---|---|
+| Chỉ model A | 94,1% | 33,3% | 94,1% |
+| k1b (A + bộ phân loại màu) | 97,1% | **27,8%** | 94,1% |
+
+- Khi đã có ROI, việc **tìm đèn không còn là điểm nghẽn**. Điểm nghẽn là **đèn vàng VN màu cam bị đọc thành đỏ** (13/18 ở k1b).
+- Quy tắc hue cam [6,30] trên các điểm sáng: trên VN bắt được 65% đèn vàng, chỉ đổi nhầm 3% đèn đỏ. Nhưng trên test Bosch/Kaggle nó đổi nhầm **44% đèn đỏ** thành vàng. Vì vậy chỉ có thể là tuỳ chọn bật riêng cho từng camera, không dùng chung.
+- Quy tắc đọc theo vị trí bóng (vàng ở giữa) giải quyết được cho đèn 3 bóng có khai báo `lamp_layout`.

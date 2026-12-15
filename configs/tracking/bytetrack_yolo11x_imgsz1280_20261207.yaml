@@ -1,0 +1,41 @@
+execution_enabled: true
+sequence_id: vntraffic_001
+dataset_role: PILOT_DEV
+sequence_directory: data/Tracking363_working/sequences/vntraffic_001
+integration_snapshot: runs/project363/tracking/work_5_3_integration_snapshot.json
+derived_revision: data/Tracking363_working/gt_revisions/vntraffic_001_remove_track68
+baseline_directory: runs/project363/tracking/vehicle_epoch41_imgsz960_vntraffic_001
+baseline_completed_epochs: 41
+detector:
+  model_path: weights/yolo11x.pt  # 7/12/2026: COCO yolo11x replaces v8s; recall 0.92 vs 0.31 on 40 Fresno frames (runs/project363/detector_gt_fresno_20261202)
+  expected_sha256: 7bc158aa95c0ebfdd87f70f01653c1131b93e92522dbe15c228bcd742e773a24
+  coco_vehicle_classes: true  # keep COCO car/motorcycle/bus/truck, renumbered to the 4-class table (scripts/run_red_light_pipeline.detect_vehicles)
+  device: 0
+  cpu_threads: 4
+  imgsz: 1280
+  minimum_confidence: 0.1
+  nms_iou: 0.7
+  agnostic_nms: true  # 1/12/2026: one box per vehicle across classes (truck+bus duplicates split IDs); runs/project363/tracking_allcams_20261201
+  max_det: 300
+  half: true  # fp16: 80 -> ~46 ms/frame on RTX 4050 at 1280 (fp32 not real time at 10 fps, 7/12/2026)
+tracker:
+  tracker_type: bytetrack
+  track_high_thresh: 0.4
+  track_low_thresh: 0.1
+  new_track_thresh: 0.4
+  track_buffer: 30  # grid of 120 settings on 5 GT clips: the 14/11 settings ranked first (runs/project363/tune_bytetrack_yolo11x_20261207)
+  match_thresh: 0.8
+  fuse_score: true
+runtime:
+  association: class_agnostic_backend_iou_and_score
+  update_every_frame: true
+  prediction_bounds_policy: explicit_logged_clipping_drop_degenerate_raw_output_preserved
+  gt_bounds_policy: never_modify
+evaluation:
+  diagnostic_iou: 0.5
+  full_metrics_enabled: false
+  gt_semantic_class_status: PENDING
+  gt_completeness_status: UNVERIFIED
+  ignore_regions: null
+  track_gap_interpolation: false
+  tuning_status: GRID360_20261209_FRESNO_GT_REV3_OWNER_CONFIRMED

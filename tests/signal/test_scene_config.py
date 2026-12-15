@@ -66,3 +66,23 @@ def test_approach_warnings_gap_and_thin_roi():
                                 "stop_line": [[0, 325], [640, 325]], "direction": [0, -1]}]}
     warnings = approach_warnings(gap_thin)
     assert len(warnings) == 2 and "12 px" in warnings[0] and "22 px" in warnings[1]
+
+
+def _complete(image, **signal):
+    c = config(image, controls_approach_ids=["A1"], mapping_status="CONFIRMED", **signal)
+    c["approaches"] = [{"approach_id": "A1", "approach_roi": [[0, 400], [600, 400], [600, 720], [0, 720]],
+                        "observation_roi": [[0, 200], [1280, 200], [1280, 720], [0, 720]], "stop_line": [[0, 420], [600, 420]], "direction": [0, -1]}]
+    return c
+
+
+def test_lane_arrow_fields_are_kept_and_validated(image):
+    from src.scene.config import signal_warnings
+    c = _complete(image, lamp_layout="vertical3", movement="straight")
+    assert c["signals"][0]["movement"] == "straight" and activation_problems(c) == [] and signal_warnings(c) == []
+    assert any("lamp_layout must be" in p for p in activation_problems(_complete(image, lamp_layout="vertical4")))
+    assert any("movement must be" in p for p in activation_problems(_complete(image, movement="u_turn")))
+    assert signal_warnings(_complete(image)) and not signal_warnings(_complete(image, lamp_layout="other"))
+
+
+def test_straight_approach_controlled_only_by_a_turn_arrow_cannot_activate(image):
+    assert any("only turn-arrow" in p for p in activation_problems(_complete(image, movement="left")))

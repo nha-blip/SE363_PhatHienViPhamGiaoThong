@@ -11,6 +11,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 SCHEMA_VERSION = "scene_config.v1"
+# Optional per-signal fields (spec v1.1 §9.2, owner 26/11/2026). Absent = backwards compatible defaults.
+LAMP_LAYOUTS = ("vertical3", "horizontal3", "other")  # 3-lamp stack (round or lane arrows) read by lit-lamp position; other = not a 3-stack
+MOVEMENTS = ("all", "straight", "left", "right")       # what the head controls; absent = all (a round head)
+THROUGH = ("all", "straight")                          # heads that can control the pilot's straight-through movement
 
 
 def sha256_file(path):
@@ -24,7 +28,8 @@ def new_config(camera_id, version, reference_image, image_size, signals, created
         "reference_image": {"path": str(reference_image), "sha256": sha256_file(reference_image), "width": image_size[0], "height": image_size[1]},
         "coordinate_system": "pixels of the reference image", "source_transform": transform,
         "signals": [{"signal_id": s["signal_id"], "roi_xyxy": s["roi_xyxy"], "controls_approach_ids": s.get("controls_approach_ids", []),
-                     "mapping_status": s.get("mapping_status", "UNCONFIRMED")} for s in signals],
+                     "mapping_status": s.get("mapping_status", "UNCONFIRMED"),
+                     **{k: s[k] for k in ("lamp_layout", "movement", "has_turn_arrow") if k in s}} for s in signals],
         "approaches": [],  # each: approach_id, approach_roi (polygon), observation_roi, stop_line [[x,y],[x,y]], direction [dx,dy]
         "activation": None, "notes": notes or [],
     }
@@ -51,6 +56,10 @@ def activation_problems(config):
             problems.append(f"{s['signal_id']}: ROI outside the reference image")
         if s["controls_approach_ids"] and s["mapping_status"] != "CONFIRMED":
             problems.append(f"{s['signal_id']}: signal-to-approach mapping not confirmed")
+        if s.get("lamp_layout") not in (None,) + LAMP_LAYOUTS:
+            problems.append(f"{s['signal_id']}: lamp_layout must be one of {LAMP_LAYOUTS}")
+        if s.get("movement", "all") not in MOVEMENTS:
+            problems.append(f"{s['signal_id']}: movement must be one of {MOVEMENTS}")
     if not config["approaches"]:
         problems.append("no approach with stop line, ROI and direction")
     known = {a.get("approach_id") for a in config["approaches"]}
@@ -70,6 +79,8 @@ def activation_problems(config):
         controlling = [s for s in config["signals"] if aid in s["controls_approach_ids"] and s["mapping_status"] == "CONFIRMED"]
         if not controlling:
             problems.append(f"{aid}: no confirmed controlling signal")
+        elif not [s for s in controlling if s.get("movement", "all") in THROUGH]:
+            problems.append(f"{aid}: only turn-arrow signals (left/right) control it; the straight-through movement needs a round or straight-arrow head")
     for s in config["signals"]:
         for aid in s["controls_approach_ids"]:
             if aid not in known:
@@ -119,6 +130,13 @@ def approach_warnings(config, max_gap_px=6.0, min_depth_px=60.0):
         if max(across) - min(across) < min_depth_px and not at_edge:  # a line near the image edge only leaves a thin strip
             warnings.append(f"{aid}: vùng làn chỉ sâu {max(across) - min(across):.0f} px tính từ vạch dừng (nên kéo từ mép ảnh tới vạch dừng)")
     return warnings
+
+
+def signal_warnings(config):
+    """Signals without lamp_layout are read by colour only, which confuses VN orange-yellow with red (26/11/2026);
+    a 3-lamp stack (round or lane arrows) should declare vertical3/horizontal3, anything else 'other'."""
+    return [f"{s['signal_id']}: chưa khai báo lamp_layout (vertical3/horizontal3 nếu là cột 3 bóng, kể cả mũi tên theo làn; other nếu không phải)"
+            for s in config["signals"] if s.get("lamp_layout") is None]
 
 
 def unmapped_signals(config):

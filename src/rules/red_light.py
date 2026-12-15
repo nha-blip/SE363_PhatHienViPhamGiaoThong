@@ -7,9 +7,9 @@ src.signal.phase_voting.signal_intervals, and an activated SceneConfig approach.
 * Crossing (FR-10): the reference point changes from the "before" to the "after" side of the stop line
   while moving along the configured direction. The crossing time is an interval bounded by the last
   observation before and the first after; frame gaps widen it, nothing is interpolated.
-* Signal check (FR-11): positive only if the whole crossing interval lies in an observed red interval of
-  the controlling signal(s); wholly inside an observed green/yellow interval is negative; anything else
-  (transition, no observation, off, signals disagreeing) is insufficient evidence.
+* Signal check (FR-11): use the span from the last observation before the flip through crossing
+  confirmation. A positive requires observed red throughout that span and clearance of the red-onset
+  grace period; observed green/yellow throughout is negative. Uncertain signals are insufficient evidence.
 """
 from dataclasses import dataclass, field
 
@@ -34,7 +34,7 @@ class RuleSettings:
     confirm_px: float = 8.0                 # a crossing is confirmed once the reference point is this far past the line ...
     confirm_height_ratio: float = 0.5       # ... and at least this fraction of the bbox height
     confirm_max_px: float = 40.0            # ... capped, so large near-camera vehicles are not required to move > 40 px
-    max_gap_s: float = 1.0                  # larger observation gaps around a crossing are reported
+    max_gap_s: float = 1.0                  # maximum observation gap in the crossing confirmation span
     straight_cos: float = 0.7               # movement must be within ~45° of the configured direction
     min_travel_px: float = 20.0             # below this the vehicle is considered stopped
     truncate_margin_px: float = 5.0
@@ -44,6 +44,9 @@ class RuleSettings:
     min_observed_s: float = 0.5             # shorter approaches without a crossing are not evidence of compliance
     direction_past_px: float = 60.0         # the direction check uses the track only up to this far past the line
                                             # (a vehicle that crosses straight and then curves away is still in scope)
+    confirm_top_ratio: float = 0.3          # top-center must advance at least this fraction of the reference point's progress
+    max_height_jump: float = 1.35           # maximum ratio of larger to smaller height between confirmation observations
+    red_grace_s: float = 0.5                # time after red onset allowed for a rear reference point
 
 
 @dataclass
@@ -97,6 +100,24 @@ def signal_state_over(intervals, t0, t1):
     if not touching:
         return "uncertain", NO_OBSERVATION
     return "uncertain", "crossing not inside a single observed signal interval"
+
+
+def _red_phase_start(intervals, t0, t1):
+    """First observed red after a known colour change, across short observation gaps."""
+    red_start = None
+    for iv in reversed(intervals):  # signal_intervals emits intervals in time order
+        if iv["kind"] != "observed" or iv["state"] == "unknown":
+            continue
+        if red_start is None:
+            if iv["state"] == "red" and iv["t_start"] <= t0 and t1 <= iv["t_end"]:
+                red_start = iv["t_start"]
+        elif iv["state"] != "red":
+            return red_start
+        elif red_start <= iv["t_end"] + 0.3:
+            red_start = iv["t_start"]
+        else:
+            break
+    return None  # The onset of this red phase is unknown.
 
 
 ARROW_REASON = "signal head has a turn arrow: green may be the arrow only, not the through movement"
@@ -163,30 +184,67 @@ def evaluate_approach(points, approach, signal_intervals_by_id, settings=RuleSet
         result.assessment = "insufficient_evidence"
         result.uncertainty_reasons.append("track starts after the stop line (truncated approach)")
         return result
-    for k in range(1, len(obs)):
+    k = 0
+    while k + 1 < len(obs):
+        k += 1
         if sides[k - 1] > 0 >= sides[k]:
             # confirm the vehicle really went through: the reference point must get clearly past the line
             # (not a vehicle stopped at the line whose box nudges over it, nor one that only noses over and stops)
             height = obs[k].bbox[3] - obs[k].bbox[1]
             needed = max(settings.confirm_px, min(settings.confirm_height_ratio * height, settings.confirm_max_px))
-            run = []
-            for s_value in sides[k:]:
-                if s_value > settings.confirm_px:  # clearly back before the line: this attempt is over
+            confirmed_at = None
+            for j in range(k, len(obs)):
+                if sides[j] > settings.confirm_px:  # clearly back before the line: this attempt is over
                     break
-                run.append(s_value)
-            overshoot = -min(run)
-            if overshoot < needed:
+                if -sides[j] >= needed:
+                    confirmed_at = j
+                    break
+            if confirmed_at is None:
                 continue  # nudged over the line and stopped/backed off; judged by the no-crossing branch below
-            t0, t1 = obs[k - 1].t, obs[k].t
-            state, reason = combine_signals([arrow_guard(signal_state_over(signal_intervals_by_id.get(s, []), t0, t1), s in approach.get("arrow_signal_ids", ()))
-                                             for s in approach["signal_ids"]])
+
+            # A touch from box jitter can precede the flip that led to the confirmed passage.
+            crossing_at = next(j for j in range(confirmed_at, k - 1, -1) if sides[j - 1] > 0 >= sides[j])
+            before_crossing, after_crossing = obs[crossing_at - 1], obs[crossing_at]
+            start_box, end_box = before_crossing.bbox, obs[confirmed_at].bbox
+            top_start, top_end = reference(start_box, "top_center"), reference(end_box, "top_center")
+            ref_start = reference(start_box, settings.reference_point)
+            ref_end = reference(end_box, settings.reference_point)
+            top_progress = (top_end[0] - top_start[0]) * d[0] + (top_end[1] - top_start[1]) * d[1]
+            bottom_progress = (ref_end[0] - ref_start[0]) * d[0] + (ref_end[1] - ref_start[1]) * d[1]
+            confirmation_obs = obs[crossing_at - 1:confirmed_at + 1]
+            heights = [p.bbox[3] - p.bbox[1] for p in confirmation_obs]
+            height_jump = min(heights) <= 0 or any(
+                max(a, b) > settings.max_height_jump * min(a, b) for a, b in zip(heights, heights[1:])
+            )
+
+            t0, t1, t_confirmed = before_crossing.t, after_crossing.t, obs[confirmed_at].t
+            head_intervals = [(s, signal_intervals_by_id.get(s, [])) for s in approach["signal_ids"]]
+            state, reason = combine_signals([
+                arrow_guard(signal_state_over(intervals, t0, t_confirmed), s in approach.get("arrow_signal_ids", ()))
+                for s, intervals in head_intervals
+            ])
             status = {"red": "red_light_crossing", "not_red": "no_red_light_crossing"}.get(state, "insufficient_evidence")
-            crossing = {"t_min": t0, "t_max": t1, "frame_before": obs[k - 1].frame, "frame_after": obs[k].frame, "signal": state, "status": status}
+            if top_progress < settings.confirm_top_ratio * bottom_progress or height_jump:
+                status = "insufficient_evidence"
+                reason = "box moved without the vehicle at the line (occlusion or track switch)"
+            elif any(after.t - before.t > settings.max_gap_s
+                     for before, after in zip(confirmation_obs, confirmation_obs[1:])):
+                status = "insufficient_evidence"
+                reason = "track lost at the line and seen again past it (possible track switch)"
+            elif state == "red":
+                onsets = (_red_phase_start(intervals, t0, t_confirmed) for _, intervals in head_intervals)
+                if any(onset is not None and t0 < onset + settings.red_grace_s for onset in onsets):
+                    status = "insufficient_evidence"
+                    reason = "crossed within red_grace_s of red onset (rear reference point)"
+            crossing = {"t_min": t0, "t_max": t1, "t_confirmed": t_confirmed,
+                        "frame_before": before_crossing.frame, "frame_after": after_crossing.frame,
+                        "signal": state, "status": status}
             if reason:
                 crossing["reason"] = reason
             if t1 - t0 > settings.max_gap_s:  # the wider interval was already checked against the signal as a whole
                 crossing["note"] = f"observation gap {t1 - t0:.2f}s around the line"
             result.crossings.append(crossing)
+            k = confirmed_at  # resume after confirmation
     statuses = [c["status"] for c in result.crossings]
     if "red_light_crossing" in statuses:
         result.assessment = "red_light_crossing"
@@ -232,6 +290,8 @@ def evaluate_scene(points, scene_config, signal_intervals_by_id, settings=RuleSe
     mapping = {}
     arrows = {s["signal_id"] for s in scene_config["signals"] if s.get("has_turn_arrow")}
     for s in scene_config["signals"]:
+        if s.get("movement", "all") not in ("all", "straight"):
+            continue  # a left/right lane arrow never decides the straight-through movement judged in the pilot (spec v1.1 §9.4)
         for aid in s["controls_approach_ids"]:
             mapping.setdefault(aid, []).append(s["signal_id"])
     results = []
